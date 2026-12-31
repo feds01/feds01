@@ -11,9 +11,11 @@ on:
       - main
     paths:
       - .github/workflows/stats-cards.yml
+      - .github/stats-card/**
   pull_request:
     paths:
       - .github/workflows/stats-cards.yml
+      - .github/stats-card/**
 
 jobs:
   cards:
@@ -21,17 +23,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Generate stats card
-        uses: stats-organization/github-readme-stats-action@2c498845f71017821efaad14293ebc736156ef21 # v2.1.0
+      - name: Checkout code
+        uses: actions/checkout@v7
         with:
-          card: stats
-          options: username=${{ github.repository_owner }}&include_all_commits=true&theme=dark&show_icons=true
-          path: stats.svg
-          token: ${{ secrets.GITHUB_TOKEN }}
-          fail_on_error: true
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Generate stats card
+        id: stats
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm ci --ignore-scripts --prefix .github/stats-card
+          node .github/stats-card/generate.js "$GITHUB_REPOSITORY_OWNER" stats.svg
 
       - name: Generate top languages card
-        uses: stats-organization/github-readme-stats-action@2c498845f71017821efaad14293ebc736156ef21 # v2.1.0
+        id: top-langs
+        if: ${{ !cancelled() }}
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
         with:
           card: top-langs
           options: username=${{ github.repository_owner }}&hide=html,scss&layout=compact&theme=dark
@@ -40,15 +53,36 @@ jobs:
           fail_on_error: true
 
       # main requires signed commits, so the cards live on their own branch,
-      # which is replaced on every run.
+      # which is replaced on every run. A card that failed keeps its last version.
       - name: Publish cards to the output branch
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          !cancelled() &&
+          (steps.stats.outcome == 'success' || steps.top-langs.outcome == 'success') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATS: ${{ steps.stats.outcome }}
+          TOP_LANGS: ${{ steps.top-langs.outcome }}
         run: |
-          git init -q -b output
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git init -q -b output "$RUNNER_TEMP/output"
+          cd "$RUNNER_TEMP/output"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$STATS" != success ] || [ "$TOP_LANGS" != success ]; then
+            git fetch -q --depth 1 "$remote" output
+            git checkout -q FETCH_HEAD -- stats.svg top-langs.svg
+          fi
+
+          if [ "$STATS" = success ]; then
+            cp "$GITHUB_WORKSPACE/stats.svg" .
+          fi
+
+          if [ "$TOP_LANGS" = success ]; then
+            cp "$GITHUB_WORKSPACE/top-langs.svg" .
+          fi
+
           git add stats.svg top-langs.svg
           git commit -q -m "Update stats cards"
-          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" output
+          git push -q -f "$remote" output
