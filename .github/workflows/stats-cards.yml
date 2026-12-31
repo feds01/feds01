@@ -11,9 +11,11 @@ on:
       - main
     paths:
       - .github/workflows/stats-cards.yml
+      - .github/stats-card/**
   pull_request:
     paths:
       - .github/workflows/stats-cards.yml
+      - .github/stats-card/**
 
 jobs:
   cards:
@@ -21,15 +23,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
       - name: Generate stats card
         id: stats
-        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
-        with:
-          card: stats
-          options: username=${{ github.repository_owner }}&include_all_commits=true&theme=dark&show_icons=true
-          path: stats.svg
-          token: ${{ secrets.GITHUB_TOKEN }}
-          fail_on_error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm ci --ignore-scripts --prefix .github/stats-card
+          node .github/stats-card/generate.js "$GITHUB_REPOSITORY_OWNER" stats.svg
 
       - name: Generate top languages card
         id: top-langs
